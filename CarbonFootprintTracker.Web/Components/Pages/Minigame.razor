@@ -1,0 +1,142 @@
+@page "/minigame/{token}"
+
+@using System.Text
+@using System.Security.Cryptography
+@using Microsoft.AspNetCore.WebUtilities
+@inject NavigationManager Nav
+
+<h3>Planet Restoration — Minigame</h3>
+
+<div style="display:flex;gap:18px;">
+   
+    <div style="width:360px;border:1px solid #ddd;padding:12px;border-radius:6px;background:#fff;">
+        <div style="text-align:center">
+            <div style="font-size:1.1rem;margin-bottom:6px">Planet</div>
+
+           
+            <div style="position:relative;width:220px;height:220px;margin:0 auto;">
+                <div
+                    style="position:absolute;inset:0;border-radius:50%;background:#444;display:flex;align-items:center;justify-content:center;color:white;">
+                    <div style="position:absolute;inset:0;border-radius:50%;overflow:hidden;">
+                      
+                        <div style="position:absolute;inset:0;background:linear-gradient(#6b6b6b,#4a4a4a);"></div>
+                
+                        <div
+                            style="position:absolute;left:0;right:0;bottom:0;height:@planetFillPercent;background:linear-gradient(#4caf50,#2e7d32);transition:height 400ms;">
+                        </div>
+                    </div>
+
+                    <div style="position:relative;z-index:2;text-align:center">
+                        <div style="font-size:1.2rem;font-weight:600">@planetState.PlanetHealth% Healthy</div>
+                        <div style="font-size:0.85rem;color:#e8f5e9">@planetState.PointsBalance points</div>
+                    </div>
+                </div>
+            </div>
+
+            <div style="margin-top:12px">
+                <div style="font-size:0.9rem;color:#555">
+                    Planet evolves at 25%, 50%, 75%, 100% — keep adding points to restore it!
+                </div>
+            </div>
+        </div>
+
+        <div style="margin-top:12px;display:flex;gap:8px;justify-content:center;">
+            <button @onclick="OnGoals">Back to Goals</button>
+            <button @onclick="OnAutoSpend1">Spend 50 pts → +5 health</button>
+            <button @onclick="OnAutoSpend2">Spend 200 pts → +25 health</button>
+            <button @onclick="OnAutoSpend3">Spend 500 pts → +70 health</button>
+        </div>
+    </div>
+
+
+    <div style="flex:1;border:1px solid #ddd;padding:12px;border-radius:6px;background:#fff;">
+        <div>
+            <strong>Your recent goals</strong>
+            <div style="margin-top:8px">
+                @if (goalSummaries == null || goalSummaries.Count == 0)
+                {
+                    <div>No goals yet.</div>
+                }
+                else
+                {
+                    @foreach (var s in goalSummaries)
+                    {
+                        <div style="border-bottom:1px dashed #eee;padding:8px 0;">
+                            <div style="display:flex;justify-content:space-between;">
+                                <div><strong>@s.Goal.Name</strong></div>
+                                <div style="font-size:0.85rem;color:#666">@s.ProgressPercent%</div>
+                            </div>
+
+                            <div style="font-size:0.85rem;color:#666">Reduction target: @s.Goal.ReductionTonnes t CO₂</div>
+                            <div style="margin-top:6px">
+                                <button @onclick="OnGoals"></button>
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private GameService gameService;
+    private GoalService goalService;
+
+    private PlanetState planetState = new PlanetState();
+    private List<GoalSummary> goalSummaries = new List<GoalSummary>();
+
+    private string currentUserId = "";
+
+
+    private string planetFillPercent => Math.Clamp(planetState.PlanetHealth, 0, 100) + "%";
+
+    protected override void OnParametersSet()
+    {
+    
+        var uri = Nav.ToAbsoluteUri(Nav.Uri);
+        var query = QueryHelpers.ParseQuery(uri.Query);
+        if (query.TryGetValue("userId", out var uid) && !string.IsNullOrWhiteSpace(uid))
+        {
+            currentUserId = uid.ToString();
+        }
+
+        gameService = new GameService();
+        goalService = new GoalService();
+
+    
+        planetState = gameService.GetOrCreatePlanetState(currentUserId);
+        goalSummaries = goalService.GetGoalSummariesForUser(currentUserId);
+    }
+
+    private void Refresh()
+    {
+        planetState = gameService.GetOrCreatePlanetState(currentUserId);
+        goalSummaries = goalService.GetGoalSummariesForUser(currentUserId);
+        StateHasChanged();
+    }
+
+   
+    private void OnGoals()
+    {
+        Nav.NavigateTo($"/goals?userId={currentUserId}");
+    }
+
+    private void OnAutoSpend1()
+    {
+        var success = gameService.SpendPointsForHealth(currentUserId, 50, 5);
+        Refresh();
+    }
+
+    private void OnAutoSpend2()
+    {
+        var success = gameService.SpendPointsForHealth(currentUserId, 200, 25);
+        Refresh();
+    }
+
+    private void OnAutoSpend3()
+    {
+        var success = gameService.SpendPointsForHealth(currentUserId, 500, 70);
+        Refresh();
+    }
+}

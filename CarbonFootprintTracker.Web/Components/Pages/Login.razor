@@ -1,0 +1,178 @@
+@page "/"
+@using System.Text
+@using System.Security.Cryptography
+@inject NavigationManager Nav
+
+<h3>@(isRegister ? "Register" : "Login")</h3>
+
+<div style="max-width: 480px">
+    <div>
+        <label>Email</label><br />
+        <input @bind="email" />
+    </div>
+
+    <div style="margin-top:8px">
+        <label>Password</label><br />
+        <input type="password" @bind="password" />
+    </div>
+
+    @if (isRegister)
+    {
+        <div style="margin-top:8px">
+            <label>Display name (optional)</label><br />
+            <input @bind="displayName" />
+        </div>
+    }
+
+    <div style="margin-top:12px">
+        <button @onclick="Submit">@(isRegister ? "Register" : "Login")</button>
+        <button @onclick="ToggleMode" style="margin-left:8px">@(isRegister ? "Have an account? Login" : "New user?            Register")</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(message))
+    {
+        <div style="margin-top:10px;color:red">@message</div>
+    }
+</div>
+
+@code {
+
+    private bool isRegister = false;
+    private string email;
+    private string password;
+    private string displayName;
+    private string message;
+
+
+    private SQLManager<User> db;
+    private Microsoft.AspNetCore.Identity.PasswordHasher<User> hasher;
+
+    
+    private static readonly byte[] HMAC_KEY = Encoding.UTF8.GetBytes("314159265");
+
+    protected override void OnInitialized()
+    {
+        db = new SQLManager<User>("./App_Data/users");
+        hasher = new Microsoft.AspNetCore.Identity.PasswordHasher<User>();
+    }
+
+    private void ToggleMode()
+    {
+        message = "";
+        email = password = displayName = null;
+        isRegister = !isRegister;
+    }
+    private void Submit()
+    {
+        message = "";
+
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+        {
+            message = "Email and password required.";
+            return;
+        }
+
+        if (isRegister)
+        {
+            Register();
+        }
+        else
+        {
+            LogiHandler();
+        }
+    }
+
+    private void Register()
+    {
+        var trimmed = email?.Trim() ?? "";
+        if (string.IsNullOrEmpty(trimmed)) { message = "Email required."; return; }
+
+        var existing = db.GetAll().Find(u => string.Equals(u.Email, trimmed, System.StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+        {
+            message = "Email already registered.";
+            return;
+        }
+
+        var user = new User
+        {
+            Email = trimmed,
+            DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim()
+        };
+
+        user.PasswordHash = hasher.HashPassword(user, password);
+
+        try
+        {
+            db.Insert(user);
+        }
+        catch (Exception ex)
+        {
+            message = "Database insert failed: " + ex.Message;
+            return;
+        }
+
+    
+        if (user.Id >= 0)
+        {
+            var token = CreateSignedToken(user.Id);
+            Nav.NavigateTo($"/questionnaire/{token}", true);
+            return;
+        }
+
+
+        var saved = db.GetAll().FirstOrDefault(u => string.Equals(u.Email, user.Email,
+        System.StringComparison.OrdinalIgnoreCase));
+        if (saved != null && saved.Id > 0)
+        {
+            var token = CreateSignedToken(saved.Id);
+            Nav.NavigateTo($"/questionnaire/{token}", true);
+            return;
+        }
+    }
+
+    private void LogiHandler()
+    {
+        var user = db.GetAll().Find(u => string.Equals(u.Email, email.Trim(), System.StringComparison.OrdinalIgnoreCase));
+        if (user == null)
+        {
+            message = "No account with that email.";
+            return;
+        }
+
+        var result = hasher.VerifyHashedPassword(user, user.PasswordHash, password);
+        if (result == Microsoft.AspNetCore.Identity.PasswordVerificationResult.Success ||
+        result == Microsoft.AspNetCore.Identity.PasswordVerificationResult.SuccessRehashNeeded)
+        {
+            if (result == Microsoft.AspNetCore.Identity.PasswordVerificationResult.SuccessRehashNeeded)
+            {
+               
+                user.PasswordHash = hasher.HashPassword(user, password);
+                db.InsertOrReplace(user);
+            }
+
+            var token = CreateSignedToken(user.Id);
+            Nav.NavigateTo($"/questionnaire/{token}", true);
+        }
+        else
+        {
+            message = "Invalid password.";
+        }
+    }
+
+    private string CreateSignedToken(int id)
+    {
+        string? idSring = id.ToString();
+        byte[]? idBytes = Encoding.UTF8.GetBytes(idSring);
+        using (var hmac = new HMACSHA256(HMAC_KEY))
+        {
+            byte[]? sig = hmac.ComputeHash(idBytes);
+            return idSring + ":" + Base64UrlEncode(sig);
+        }
+    }
+
+    private static string Base64UrlEncode(byte[] input)
+    {
+        return System.Convert.ToBase64String(input).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+}

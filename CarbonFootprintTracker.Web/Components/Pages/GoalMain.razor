@@ -1,0 +1,308 @@
+@page "/goals/{token}"
+@using System.IO
+@using System.Text.Json
+@using System.Linq
+@using System
+@using System.Text
+@using System.Security.Cryptography
+@inject NavigationManager Nav
+
+<div style="display:flex;justify-content:space-between;align-items:center">
+    <h3>Your Goals</h3>
+    <div><button @onclick="GoToMinigame">Go to Minigame</button></div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:16px;">
+    @if (footprintSummary != null)
+    {
+        <div style="border:1px solid #ddd;padding:12px;border-radius:6px;background:#f7fff7;">
+            <h4>Your footprint (summary)</h4>
+            <div><strong>Total annual:</strong> @Math.Round(footprintSummary.TotalTonnes, 2) t CO₂ / year</div>
+        </div>
+    }
+ 
+    <div style="border:1px solid #ddd;padding:12px;border-radius:6px;background:#fafafa;">
+        <h4>Current goals</h4>
+        @if (goalSummaries == null || goalSummaries.Count == 0)
+        {
+            <div>No goals yet — choose a suggested goal below or create one.</div>
+        }
+        else
+        {
+            <div style="display:flex;gap:12px;overflow-x:auto;padding-bottom:6px;">
+                @foreach (var summary in goalSummaries)
+                {
+                    <div style="flex:0 0 320px;border:1px solid #ccc;padding:12px;border-radius:6px;background:white;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;">
+                            <div>
+                                <strong>@summary.Goal.Name</strong>
+                                <div style="font-size:0.85rem;color:#666">@summary.Goal.Description</div>
+                            </div>
+                            <div style="text-align:right;font-size:0.85rem;color:#333">
+                                <div>@summary.ProgressPercent%</div>
+                                <div style="font-size:0.75rem;color:#777">@summary.DaysRemaining days left</div>
+                            </div>
+                        </div>
+
+                       
+                        <div style="margin-top:8px">
+                            <div style="height:12px;background:#eee;border-radius:8px;overflow:hidden;">
+                                <div
+                                    style="height:100%;background:linear-gradient(90deg,#4caf50,#8bc34a);width:@summary.ProgressPercent%">
+                                </div>
+                            </div>
+                        </div>
+
+                       
+                        <div style="margin-top:8px;font-size:0.9rem;color:#444">
+                            <div><strong>Specific:</strong> @summary.Goal.Specific</div>
+                            <div><strong>Timebound:</strong> @summary.Goal.Timebound</div>
+                        </div>
+
+                      
+                        <div style="margin-top:10px">
+                            <strong>Weekly tasks</strong>
+                            <div>
+                                @if (summary.Tasks == null || summary.Tasks.Count == 0)
+                                {
+                                    <div style="color:#888;font-size:0.9rem">No weekly tasks set.</div>
+                                }
+                                else
+                                {
+                                    <ul style="list-style:none;padding-left:0;margin-top:6px;">
+                                        @foreach (var t in summary.Tasks)
+                                        {
+                                            <li style="display:flex;align-items:center;margin-bottom:6px;">
+                                                <input type="checkbox" checked="@t.IsCompleted" disabled="@t.IsCompleted"
+                                                    @onchange="(e => OnTaskToggle(t, e))" />
+
+                                                <div style="margin-left:8px;">
+                                                    <div style="font-size:0.95rem">@t.Name</div>
+                                                    <div style="font-size:0.8rem;color:#777">Week @t.WeekIndex</div>
+                                                </div>
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                            </div>
+                        </div>
+
+                        <div style="margin-top:8px;display:flex;justify-content:space-between;">
+                            <div style="font-size:0.85rem;color:#666">Reduction target: @summary.Goal.ReductionTonnes tCO₂</div>
+                            <div>
+                                <button @onclick="(() => EditGoal(summary.Goal.Id))">Edit</button>
+                                <button @onclick="(() => DeleteGoal(summary.Goal.Id))" style="margin-left:8px">Delete</button>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+  
+    <div style="display:flex;gap:12px;flex-wrap:wrap;">
+        <div style="flex:1;min-width:220px;border:1px solid #ddd;padding:12px;border-radius:6px;background:#fff">
+            <h4>Transport suggestions</h4>
+            <ul>
+                @foreach (var key in transportSuggestions)
+                {
+                    <li style="margin-bottom:8px">
+                        <a href="javascript:void(0)" @onclick="(() => StartSuggestedGoal(key))">@key (@GetReduction(key) t)</a>
+                    </li>
+                }
+            </ul>
+        </div>
+
+        <div style="flex:1;min-width:220px;border:1px solid #ddd;padding:12px;border-radius:6px;background:#fff">
+            <h4>Diet suggestions</h4>
+            <ul>
+                @foreach (var key in dietSuggestions)
+                {
+                    <li style="margin-bottom:8px">
+                        <a href="javascript:void(0)" @onclick="(() => StartSuggestedGoal(key))">@key (@GetReduction(key) t)</a>
+                    </li>
+                }
+            </ul>
+        </div>
+
+        <div style="flex:1;min-width:220px;border:1px solid #ddd;padding:12px;border-radius:6px;background:#fff">
+            <h4>Housing / Energy</h4>
+            <ul>
+                @foreach (var key in housingSuggestions)
+                {
+                    <li style="margin-bottom:8px">
+                        <a href="javascript:void(0)" @onclick="(() => StartSuggestedGoal(key))">@key (@GetReduction(key) t)</a>
+                    </li>
+                }
+            </ul>
+        </div>
+    </div>
+</div>
+
+@code {
+    private GoalService goalService;
+    private GameService gameService;
+    private List<GoalSummary> goalSummaries;
+
+    private readonly List<string> transportSuggestions = new List<string> { "live car-free", "electric car", "change to hybrid", "public transport", "less flights" };
+    private readonly List<string> dietSuggestions = new List<string> { "vegan", "vegetarian", "organic food", "regional local food", "less processed food/alcohol" };
+    private readonly List<string> housingSuggestions = new List<string> { "renewable electricity", "heat pump", "produce renewable electricity", "co-housing", "passive house" };
+
+ 
+    [Parameter] public string token { get; set; } = "";
+
+    private string currentUserId = "";
+    private SQLManager<User>? db;
+    private SQLManager<QuestionnaireResponse>? respDb;
+    private User? currentUser;
+
+   
+    private static readonly byte[] HMAC_KEY = Encoding.UTF8.GetBytes("314159265");
+
+  
+    private FootprintResult footprintSummary;
+
+    protected override void OnInitialized()
+    {
+    
+        goalService = new GoalService();
+        gameService = new GameService();
+        db = new SQLManager<User>(Path.Combine(Directory.GetCurrentDirectory(), "App_Data", "users"));
+        respDb = new SQLManager<QuestionnaireResponse>(Path.Combine(Directory.GetCurrentDirectory(), "App_Data", "questionnaire_responses"));
+    }
+
+    protected override void OnParametersSet()
+    {
+
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            Nav.NavigateTo("/", true);
+            return;
+        }
+
+        
+        var uid = TokenHelpers.ValidateToken(token, HMAC_KEY);
+        if (uid <= 0)
+        {
+            Nav.NavigateTo("/", true);
+            return;
+        }
+
+        currentUserId = uid.ToString(); 
+        currentUser = db?.GetByPk(uid);
+        if (currentUser == null)
+        {
+            Nav.NavigateTo("/", true);
+            return;
+        }
+
+    
+        LoadSummaries();
+        LoadFootprintSummary();
+    }
+
+    private void LoadSummaries()
+    {
+        var goals = goalService.GetGoalsForUser(currentUserId);
+        foreach (var g in goals) { try { goalService.EnsureTasksForGoal(g); } catch { } }
+        goalSummaries = goalService.GetGoalSummariesForUser(currentUserId);
+        StateHasChanged();
+    }
+
+    private void OnTaskToggle(GoalTask task, ChangeEventArgs e)
+    {
+        if (task.IsCompleted) return;
+
+        var raw = e?.Value;
+        var isChecked = false;
+        if (raw is bool b) isChecked = b;
+        else if (raw is string s && bool.TryParse(s, out var parsed)) isChecked = parsed;
+
+        if (!isChecked) return;
+
+        goalService.ToggleTaskCompleted(task.Id, true);
+
+        var goal = goalService.GetGoal(task.GoalId);
+        if (goal != null)
+        {
+            var tasks = goalService.GetTasksForGoal(goal.Id);
+            var totalTasks = Math.Max(1, tasks.Count);
+            var perTaskReduction = goal.ReductionTonnes / (double)totalTasks;
+            var rawPoints = 100.0 * perTaskReduction;
+            var pts = (int)Math.Round(rawPoints);
+            if (pts < 1) pts = 1;
+            gameService.AddPoints(currentUserId, pts, $"goaltask:{task.Id}");
+        }
+
+        LoadSummaries();
+    }
+
+    private double GetReduction(string key)
+    {
+        if (GoalService.RecommendedReductionsTonnes.TryGetValue(key, out var v)) return v;
+        return 0.0;
+    }
+
+    private void StartSuggestedGoal(string suggestionKey)
+    {
+        if (string.IsNullOrWhiteSpace(currentUserId)) return;
+      
+        Nav.NavigateTo($"/goal-editor/{Uri.EscapeDataString(token)}?suggest={Uri.EscapeDataString(suggestionKey)}", true);
+    }
+
+    private void EditGoal(int goalId)
+    {
+        Nav.NavigateTo($"/goal-editor/{Uri.EscapeDataString(token)}?goalId={goalId}", true);
+    }
+
+    private void DeleteGoal(int goalId)
+    {
+        if (!Confirm($"Delete goal?")) return;
+        goalService.DeleteGoal(goalId);
+        LoadSummaries();
+    }
+
+    private void GoToMinigame()
+    {
+       
+        Nav.NavigateTo($"/game/{Uri.EscapeDataString(token)}");
+    }
+
+    private void LoadFootprintSummary()
+    {
+        footprintSummary = null;
+        if (!int.TryParse(currentUserId, out var uidInt)) return;
+
+        try
+        {
+            var all = respDb.GetAll().Where(r => r.UserId == uidInt).ToList();
+            if (all == null || all.Count == 0) return;
+
+            var latest = all.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).FirstOrDefault();
+            if (latest == null) return;
+
+            var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            var input = JsonSerializer.Deserialize<QuestionnaireInput>(latest.InputJson, opts);
+            if (input == null) return;
+
+            var calc = new FootprintCalculator();
+            footprintSummary = calc.Calculate(input);
+        }
+        catch
+        {
+            footprintSummary = null;
+        }
+    }
+
+    private IEnumerable<KeyValuePair<string, FootprintComponent>> TopComponents(int count)
+    {
+        if (footprintSummary == null || footprintSummary.Components == null) return Enumerable.Empty<KeyValuePair<string, FootprintComponent>>();
+        return footprintSummary.Components.OrderByDescending(kv => kv.Value.TonnesPerYear).Take(count);
+    }
+
+    private bool Confirm(string message)
+    {
+        return true;
+    }
+}

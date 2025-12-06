@@ -1,0 +1,211 @@
+@page "/questionnaire/{token}"
+@using System.Text.Json
+@using System.IO
+@using System.Text
+@using System.Security.Cryptography
+@inject NavigationManager Nav
+
+<h3>Carbon Footprint Questionnaire</h3>
+
+<div style="max-width:760px">
+
+    <fieldset>
+        <legend>Housing</legend>
+        <label>Housing type</label><br />
+        <select @bind="input.HousingType">
+            <option value="FamilyHome">Family home</option>
+            <option value="Apartment">Apartment</option>
+        </select>
+
+        <div style="margin-top:6px">
+            <label>House size (sq ft)</label><br />
+            <select @bind="input.HousingSize">
+                <option value="LessThan500">&lt; 500</option>
+                <option value="From500To1000">500 - 1000</option>
+                <option value="From1000To1500">1000 - 1500</option>
+                <option value="From1500To2000">1500 - 2000</option>
+                <option value="GreaterThan2000">&gt; 2000</option>
+            </select>
+        </div>
+
+        <div style="margin-top:6px">
+            <label>Renewable share</label><br />
+            <select @bind="input.RenewableShare">
+                <option value="None">None</option>
+                <option value="Some">1 - 49%</option>
+                <option value="Most">50 - 99%</option>
+                <option value="All">100%</option>
+            </select>
+        </div>
+    </fieldset>
+
+    <fieldset style="margin-top:12px">
+        <legend>Household & Diet</legend>
+        <div>
+            <label># of residents</label><br />
+            <input type="number" min="1" @bind="input.NumberOfResidents" />
+        </div>
+
+        <div style="margin-top:6px">
+            <label>Diet</label><br />
+            <select @bind="input.Diet">
+                <option value="Meat">Meat</option>
+                <option value="Omnivore">Omnivore</option>
+                <option value="Vegetarian">Vegetarian</option>
+                <option value="Vegan">Vegan</option>
+            </select>
+        </div>
+    </fieldset>
+
+    <fieldset style="margin-top:12px">
+        <legend>Transport</legend>
+        <div>
+            <label>Bus — miles per week (per person)</label><br />
+            <input type="number" min="0" @bind="input.BusMilesPerWeek" />
+        </div>
+
+        <div style="margin-top:6px">
+            <label>Do you use a car?</label>
+            <input type="checkbox" @bind="input.Car.UsesCar" />
+        </div>
+
+        @if (input.Car.UsesCar)
+        {
+            <div style="margin-top:6px">
+                <label>Electric car?</label>
+                <input type="checkbox" @bind="input.Car.IsElectric" />
+            </div>
+
+            <div style="margin-top:6px">
+                <label>Annual miles driven</label><br />
+                <input type="number" min="0" @bind="input.Car.AnnualMiles" />
+            </div>
+
+            <div style="margin-top:6px">
+                <label>Fuel economy (mpg)</label><br />
+                <input type="number" min="0" step="0.1" @bind="input.Car.FuelEconomyMpg" />
+            </div>
+        }
+
+        <div style="margin-top:6px">
+            <label>Flights — average miles flown per year (per person)</label><br />
+            <input type="number" min="0" @bind="input.FlightMilesPerYear" />
+        </div>
+    </fieldset>
+
+    <div style="margin-top:12px">
+        <button @onclick="SaveAndCalculate">Save & Calculate</button>
+        <button @onclick="ClearInputs" style="margin-left:8px">Reset</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(message))
+    {
+        <div style="color:darkred;margin-top:8px">@message</div>
+    }
+</div>
+
+@code {
+    [Parameter] public string token { get; set; } = "";
+
+    private SQLManager<User>? db;
+    private SQLManager<QuestionnaireResponse>? respDb;
+    private User? currentUser;
+    private int currentUserId = -1;
+
+
+    private static readonly byte[] HMAC_KEY = Encoding.UTF8.GetBytes("314159265");
+
+    private QuestionnaireInput input = new QuestionnaireInput()
+    {
+        HousingType = HousingType.FamilyHome,
+        HousingSize = HousingSizeRange.LessThan500,
+        RenewableShare = RenewableShare.None,
+        NumberOfResidents = 1,
+        Diet = DietType.Meat,
+        BusMilesPerWeek = 800,
+        Car = new CarInfo { UsesCar = false, IsElectric = false, AnnualMiles = 0, FuelEconomyMpg = 0 },
+        FlightMilesPerYear = 1000
+    };
+
+    private string message = "";
+
+    protected override void OnInitialized()
+    {
+        db = new SQLManager<User>(Path.Combine(Directory.GetCurrentDirectory(), "App_Data", "users"));
+        respDb = new SQLManager<QuestionnaireResponse>(Path.Combine(Directory.GetCurrentDirectory(), "App_Data",
+        "questionnaire_responses"));
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            Nav.NavigateTo("/home", true);
+            return;
+        }
+
+        var uid = TokenHelpers.ValidateToken(token, HMAC_KEY);
+        if (uid <= 0)
+        {
+            Nav.NavigateTo("/", true);
+            return;
+        }
+
+        currentUserId = uid;
+        currentUser = db?.GetByPk(currentUserId);
+        if (currentUser == null)
+        {
+            Nav.NavigateTo("/", true);
+            return;
+        }
+    }
+
+    private void SaveAndCalculate()
+    {
+        message = "";
+
+      
+        var calc = new FootprintCalculator();
+        var res = calc.Calculate(input); // result in tonnes
+
+    
+        var resp = new QuestionnaireResponse
+        {
+            UserId = currentUserId,
+            InputJson = JsonSerializer.Serialize(input),
+            ResultTonnes = Math.Round(res.TotalTonnes, 4),
+            CreatedAt = DateTime.UtcNow
+        };
+
+        try
+        {
+            respDb.Insert(resp);
+        }
+        catch (Exception ex)
+        {
+            message = "Failed to save response: " + ex.Message;
+            return;
+        }
+
+       
+        try
+        {
+            var summaryPath = Path.Combine(Directory.GetCurrentDirectory(), "App_Data", $"footprint_summary_{currentUserId}.json");
+            var json = JsonSerializer.Serialize(res);
+            File.WriteAllText(summaryPath, json);
+        }
+        catch
+        {
+          
+        }
+
+    
+        Nav.NavigateTo($"/goals/{token}", true);
+    }
+
+    private void ClearInputs()
+    {
+        input = new QuestionnaireInput();
+        message = "";
+    }
+}

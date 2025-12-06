@@ -1,0 +1,180 @@
+@page "/goal-editor/{token}"
+@using Microsoft.AspNetCore.WebUtilities
+@using System.Text
+@using System.Security.Cryptography
+@inject NavigationManager Nav
+
+<h3>Create / Edit Goal</h3>
+
+<div style="max-width:760px;background:#fff;border:1px solid #eee;padding:12px;border-radius:6px;">
+    <div style="display:flex;gap:12px;">
+        <div style="flex:1">
+            <label>Goal name</label><br />
+            <input @bind="model.Name" />
+        </div>
+        <div style="width:160px">
+            <label>Reduction (t CO₂)</label><br />
+            <input type="number" step="0.01" @bind="model.ReductionTonnes" style="width:100%" />
+        </div>
+    </div>
+
+    <div style="margin-top:8px">
+        <label>Description</label><br />
+        <textarea @bind="model.Description" style="width:100%;height:80px"></textarea>
+    </div>
+
+    <h5 style="margin-top:10px">SMART fields</h5>
+    <div style="display:grid;grid-template-columns:repeat(1,1fr);gap:8px;">
+        <div>
+            <label>Specific</label><br />
+            <textarea @bind="model.Specific" style="width:100%;height:64px"></textarea>
+        </div>
+        <div>
+            <label>Measurable</label><br />
+            <textarea @bind="model.Measurable" style="width:100%;height:64px"></textarea>
+        </div>
+        <div>
+            <label>Achievable</label><br />
+            <textarea @bind="model.Achievable" style="width:100%;height:64px"></textarea>
+        </div>
+        <div>
+            <label>Relevant</label><br />
+            <textarea @bind="model.Relevant" style="width:100%;height:64px"></textarea>
+        </div>
+        <div>
+            <label>Time-bound</label><br />
+            <textarea @bind="model.Timebound" style="width:100%;height:64px"></textarea>
+        </div>
+    </div>
+
+    <div style="margin-top:8px;display:flex;gap:8px;">
+        <div>
+            <label>Start date</label><br />
+            <input type="date" @bind="model.StartDate" />
+        </div>
+        <div>
+            <label>End date</label><br />
+            <input type="date" @bind="model.EndDate" />
+        </div>
+    </div>
+
+    <div style="margin-top:8px">
+        <label>Weekly task template (use {week} as placeholder)</label><br />
+        <input @bind="model.WeeklyTaskTemplate" style="width:100%" placeholder="e.g. Walk or bike to work {week}" />
+    </div>
+
+    <div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end;">
+        <button @onclick="OnCancel">Cancel</button>
+        <button @onclick="OnSubmit">Save Goal</button>
+    </div>
+</div>
+
+@code {
+    // route token
+    [Parameter] public string token { get; set; } = "";
+
+    private GoalService goalService;
+    private Goal model = new Goal();
+    private string currentUserId = ""; 
+    private SQLManager<User> db;
+
+
+    private static readonly byte[] HMAC_KEY = Encoding.UTF8.GetBytes("314159265");
+
+    protected override void OnInitialized()
+    {
+        goalService = new GoalService();
+        db = new SQLManager<User>(Path.Combine(Directory.GetCurrentDirectory(), "App_Data", "users"));
+    }
+
+    protected override void OnParametersSet()
+    {
+
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            Nav.NavigateTo("/", true);
+            return;
+        }
+
+        var uid = TokenHelpers.ValidateToken(token, HMAC_KEY);
+        if (uid <= 0)
+        {
+            Nav.NavigateTo("/", true);
+            return;
+        }
+
+        currentUserId = uid.ToString();
+        var user = db.GetByPk(uid);
+        if (user == null)
+        {
+            Nav.NavigateTo("/", true);
+            return;
+        }
+
+   
+        var uri = Nav.ToAbsoluteUri(Nav.Uri);
+        var q = QueryHelpers.ParseQuery(uri.Query);
+        var suggest = q.TryGetValue("suggest", out var s) ? s.ToString() : null;
+        var goalIdStr = q.TryGetValue("goalId", out var gstr) ? gstr.ToString() : null;
+
+        if (!string.IsNullOrEmpty(goalIdStr) && int.TryParse(goalIdStr, out var gid))
+        {
+            var found = goalService.GetGoal(gid);
+            if (found != null && found.UserId == currentUserId)
+            {
+                model = found;
+                return;
+            }
+        }
+
+        
+        if (!string.IsNullOrEmpty(suggest))
+        {
+            model = new Goal();
+            model.Name = suggest;
+            if (GoalService.RecommendedReductionsTonnes.TryGetValue(suggest, out var r))
+            {
+                model.ReductionTonnes = r;
+            }
+            model.StartDate = DateTime.UtcNow.Date;
+            model.EndDate = model.StartDate.AddDays(7 * 8);
+            model.WeeklyTaskTemplate = "Weekly task {week}";
+            model.UserId = currentUserId;
+        }
+        else
+        {
+            model = new Goal();
+            model.UserId = currentUserId;
+            model.StartDate = DateTime.UtcNow.Date;
+            model.EndDate = model.StartDate.AddDays(7 * 8);
+        }
+    }
+
+    private void OnCancel()
+    {
+        Nav.NavigateTo($"/goals/{Uri.EscapeDataString(token)}", true);
+    }
+
+    private void OnSubmit()
+    {
+        // basic validation
+        if (string.IsNullOrWhiteSpace(model.Name))
+        {
+    
+            return;
+        }
+
+        model.UserId = currentUserId;
+
+        if (model.Id > 0)
+        {
+            goalService.UpdateGoal(model);
+        }
+        else
+        {
+            goalService.CreateGoal(model);
+        }
+
+        Nav.NavigateTo($"/goals/{Uri.EscapeDataString(token)}", true);
+    }
+}
